@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>SMART SWING AUTO SCANNER</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body {
+  background:#0b1220;
+  color:#e5e7eb;
+  font-family:Arial, Helvetica, sans-serif;
+  margin:0;
+}
+header {
+  padding:16px;
+  background:#020617;
+  text-align:center;
+  border-bottom:1px solid #1e293b;
+}
+h1 {margin:0;font-size:20px}
+button {
+  background:#22c55e;
+  border:none;
+  padding:10px 16px;
+  border-radius:6px;
+  font-weight:bold;
+  cursor:pointer;
+}
+button:hover {opacity:.9}
+.container {padding:16px}
+.signal {
+  background:#020617;
+  border:1px solid #1e293b;
+  border-radius:8px;
+  padding:12px;
+  margin-bottom:12px;
+}
+.long {border-left:4px solid #22c55e}
+.short {border-left:4px solid #ef4444}
+.small {font-size:12px;color:#94a3b8}
+</style>
+</head>
+
+<body>
+
+<header>
+  <h1>🤖 SMART SWING AUTO SCANNER</h1>
+  <div class="small">Trend H1 • Entry M15 • RR ≥ 1:2</div>
+  <br>
+  <button onclick="startScan()">START SCAN</button>
+</header>
+
+<div class="container" id="output"></div>
+
+<script>
+const symbols = [
+  "BTCUSDT","ETHUSDT","BNBUSDT","SOLUSDT","XRPUSDT",
+  "ADAUSDT","AVAXUSDT","DOGEUSDT","LINKUSDT","OPUSDT"
+];
+
+const API = "https://fapi.binance.com/fapi/v1/klines";
+
+async function fetchKlines(symbol, interval, limit=200){
+  const res = await fetch(`${API}?symbol=${symbol}&interval=${interval}&limit=${limit}`);
+  return await res.json();
+}
+
+function EMA(data, period){
+  let k = 2/(period+1);
+  let ema = data[0];
+  return data.map((v,i)=>{
+    if(i===0) return ema;
+    ema = v*k + ema*(1-k);
+    return ema;
+  });
+}
+
+function getSwingLow(lows){
+  return Math.min(...lows.slice(-10));
+}
+function getSwingHigh(highs){
+  return Math.max(...highs.slice(-10));
+}
+
+function trendFilter(close, ema50, ema200){
+  if(ema50 > ema200 && close > ema50) return "BULL";
+  if(ema50 < ema200 && close < ema50) return "BEAR";
+  return "SKIP";
+}
+
+async function analyzeSymbol(symbol){
+  const h1 = await fetchKlines(symbol,"1h");
+  const m15 = await fetchKlines(symbol,"15m");
+
+  const closeH1 = h1.map(x=>+x[4]);
+  const ema50 = EMA(closeH1,50).pop();
+  const ema200 = EMA(closeH1,200).pop();
+  const trend = trendFilter(closeH1.at(-1), ema50, ema200);
+  if(trend==="SKIP") return null;
+
+  const o = m15.map(x=>+x[1]);
+  const h = m15.map(x=>+x[2]);
+  const l = m15.map(x=>+x[3]);
+  const c = m15.map(x=>+x[4]);
+
+  const ema20 = EMA(c,20).pop();
+  const price = c.at(-1);
+
+  if(trend==="BULL" && price < ema20){
+    const sl = getSwingLow(l);
+    const entry = price;
+    const risk = entry - sl;
+    const tp = entry + risk*2;
+    return {symbol,side:"LONG",entry,sl,tp,trend};
+  }
+
+  if(trend==="BEAR" && price > ema20){
+    const sl = getSwingHigh(h);
+    const entry = price;
+    const risk = sl - entry;
+    const tp = entry - risk*2;
+    return {symbol,side:"SHORT",entry,sl,tp,trend};
+  }
+
+  return null;
+}
+
+async function startScan(){
+  const out = document.getElementById("output");
+  out.innerHTML = "<div class='small'>Scanning...</div>";
+
+  let results = [];
+  for(const s of symbols){
+    try{
+      const r = await analyzeSymbol(s);
+      if(r) results.push(r);
+    }catch(e){}
+  }
+
+  out.innerHTML = "";
+  if(results.length===0){
+    out.innerHTML="<div class='small'>No valid setup</div>";
+    return;
+  }
+
+  results.forEach(r=>{
+    const div = document.createElement("div");
+    div.className = `signal ${r.side==="LONG"?"long":"short"}`;
+    div.innerHTML = `
+      <b>${r.symbol} – ${r.side}</b><br>
+      Entry: ${r.entry.toFixed(4)}<br>
+      SL: ${r.sl.toFixed(4)}<br>
+      TP: ${r.tp.toFixed(4)}<br>
+      <span class="small">Trend: ${r.trend}</span>
+    `;
+    out.appendChild(div);
+  });
+}
+</script>
+
+</body>
+</html>
